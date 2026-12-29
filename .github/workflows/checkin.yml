@@ -107,6 +107,68 @@ jobs:
         run: |
           python scripts/summarize_result.py result.json >> "$GITHUB_STEP_SUMMARY"
 
+          # 邮件推送：无论签到成功还是失败都发一封结果邮件
+      - name: 邮件推送签到结果
+        if: always()   # always() 保证签到失败时这一步仍然执行
+        env:
+          # 以下配置全部来自 Secrets，绝不写入代码或日志
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}  # SMTP 服务器地址
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}  # SSL 端口，一般为 465
+          SMTP_USER: ${{ secrets.SMTP_USER }}  # 发件邮箱账号
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}  # 邮箱 SMTP 授权码（非登录密码）
+          SMTP_TO: ${{ secrets.SMTP_TO }}      # 收件邮箱
+        run: |
+          # 若 Secrets 未配置完整，静默跳过，不影响签到主流程
+          if [ -z "$SMTP_HOST" ] || [ -z "$SMTP_USER" ] || [ -z "$SMTP_PASS" ] || [ -z "$SMTP_TO" ]; then
+            echo "邮件通道未配置完整，跳过邮件推送"
+            exit 0
+          fi
+          # 用 Python 标准库 smtplib 发信，无需安装第三方依赖
+          python3 - <<'PY'
+          import json, os, smtplib, time
+          from email.message import EmailMessage
+
+          # 读取签到脚本输出的结果文件（已做白名单脱敏，不含凭据）
+          try:
+              with open("result.json", "r", encoding="utf-8") as f:
+                  res = json.load(f)
+          except Exception:
+              res = {"status": "error", "msg": "未找到签到结果文件"}
+
+          # 根据签到状态决定邮件标题与状态文案
+          ok = res.get("status") == "ok"
+          subject = "WorkBuddy 签到成功" if ok else "WorkBuddy 签到失败"
+          status_text = "成功" if ok else "失败"
+
+          # 组装邮件正文：只放结论字段，不放任何令牌或原始接口响应
+          lines = [
+              "WorkBuddy 每日自动签到结果",
+              "时间：" + time.strftime("%Y-%m-%d %H:%M:%S"),
+              "结果：" + status_text,
+              "动作：" + str(res.get("action", "")),
+              "说明：" + str(res.get("msg", "")),
+          ]
+          if res.get("points") is not None:
+              lines.append("本次积分：+" + str(res["points"]))
+          if res.get("balance") is not None:
+              lines.append("当前余额：" + str(res["balance"]))
+          if not ok:
+              lines.append("处理建议：检查 Actions 日志，若令牌失效请重新 OAuth 授权并更新 WB_REFRESH_TOKEN。")
+          body = "\n".join(lines)
+
+          # 构造邮件对象并发送（SMTP_SSL 走 465 端口）
+          msg = EmailMessage()
+          msg["Subject"] = subject
+          msg["From"] = os.environ["SMTP_USER"]
+          msg["To"] = os.environ["SMTP_TO"]
+          msg.set_content(body)
+          with smtplib.SMTP_SSL(os.environ["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "465")), timeout=20) as server:
+              server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASS"])
+              server.send_message(msg)
+          print("邮件推送已发送：" + subject)
+          PY
+
+          
       - name: 失败时终止任务（触发 GitHub 失败通知）
         if: steps.checkin.outcome != 'success'
         run: |
