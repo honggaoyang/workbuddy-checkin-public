@@ -12,10 +12,11 @@ name: WorkBuddy 每日自动签到
 
 on:
   schedule:
-    # GitHub Actions 的 cron 按 UTC 时间计算；UTC 02:17 = 北京时间 10:17
-    # 特意避开 :00 整点：GitHub 官方说明整点高负载时，schedule 事件可能延迟甚至被丢弃
+    # GitHub Actions 的 cron 按 UTC 时间计算；UTC 03:30 = 北京时间 11:30
+    # 避开 :00 整点：GitHub 官方说明整点高负载时，schedule 事件可能延迟甚至被丢弃
     # 修改 cron 并提交也会促使 GitHub 重新注册调度，有助于恢复定时触发
-    - cron: '17 2 * * *'
+    - cron: '30 3 * * *'
+
 
   # 支持在 Actions 页面手动触发（首次配置后建议先手动跑一次验证）
   workflow_dispatch:
